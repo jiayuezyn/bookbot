@@ -17,7 +17,7 @@ class MemoryStore:
     def _norm(self, table: str, row: dict) -> dict:
         return {c: "" if row.get(c) is None else str(row.get(c)) for c in TABLES[table]}
 
-    def all(self, table: str) -> list[dict]:
+    def all(self, table: str, fresh: bool = False) -> list[dict]:
         with self._lock:
             return [dict(r) for r in self._rows[table]]
 

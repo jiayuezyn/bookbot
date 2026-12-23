@@ -7,10 +7,11 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 from ..agent.agent import Agent
+from ..agent.tools import press_button
 from ..config import Config
 from ..context import Ctx
-from ..policy import BookbotError, Principal
-from ..services import bookings, reminders, users
+from ..policy import Principal
+from ..services import reminders, users
 
 log = logging.getLogger(__name__)
 CHANNEL = "telegram"
@@ -77,8 +78,11 @@ class TelegramChannel:
         p = await asyncio.to_thread(self._who, ctx, update)
         admins = [u["channel_user_id"] for u in self.store.all("users") if u["role"] == "admin" and u["channel"] == CHANNEL]
         for chat_id in admins:  # admins see the proof themselves; the LLM never judges it
-            await context.bot.send_photo(chat_id, msg.photo[-1].file_id,
-                                         caption=f"Photo from {p.name} ({p.user_id}): {msg.caption or ''}"[:1000])
+            try:
+                await context.bot.send_photo(chat_id, msg.photo[-1].file_id,
+                                             caption=f"Photo from {p.name} ({p.user_id}): {msg.caption or ''}"[:1000])
+            except Exception:  # an admin who blocked the bot must not break the customer's chat
+                log.exception("photo to admin %s failed", chat_id)
         await self._ask_agent(update, context, f"[I sent a photo, e.g. a payment receipt] {msg.caption or ''}")
 
     async def on_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -86,14 +90,7 @@ class TelegramChannel:
         await q.answer()
         ctx = Ctx(self.store)
         p = await asyncio.to_thread(self._who, ctx, update)
-        kind, verdict, booking_id = (q.data.split(":") + ["", "", ""])[:3]
-        if kind != "pay":
-            return
-        try:
-            await asyncio.to_thread(bookings.verify_payment, ctx, p, booking_id, verdict == "ok")
-            result = "✅ verified" if verdict == "ok" else "❌ rejected"
-        except BookbotError as e:
-            result = f"⚠️ {e}"
+        result = await asyncio.to_thread(press_button, ctx, p, q.data or "")
         await q.edit_message_text(f"{q.message.text}\n→ {result} by {p.name}")
         await self._flush(context.bot, ctx)
 
@@ -108,12 +105,15 @@ class TelegramChannel:
     def run(self) -> None:
         if not self.cfg.telegram_token:
             raise SystemExit("TELEGRAM_BOT_TOKEN is not set. Run: python -m bookbot setup")
-        app = Application.builder().token(self.cfg.telegram_token).build()
-        app.add_handler(CommandHandler("start", self.on_start))
-        app.add_handler(CommandHandler("reset", self.on_reset))
+        app = Application.builder().token(self.cfg.telegram_token).concurrent_updates(True).build()
+        # Private chats only: in a group, an admin's answers would be readable by everyone in it.
+        # New messages only: editing an old message must not run it again.
+        private = filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE
+        app.add_handler(CommandHandler("start", self.on_start, private))
+        app.add_handler(CommandHandler("reset", self.on_reset, private))
         app.add_handler(CallbackQueryHandler(self.on_button))
-        app.add_handler(MessageHandler(filters.PHOTO, self.on_photo))
-        app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.on_text))
+        app.add_handler(MessageHandler(private & filters.PHOTO, self.on_photo))
+        app.add_handler(MessageHandler(private & filters.TEXT & ~filters.COMMAND, self.on_text))
         app.job_queue.run_repeating(self.on_tick, interval=60, first=10)
         log.info("bookbot running on Telegram")
         app.run_polling()

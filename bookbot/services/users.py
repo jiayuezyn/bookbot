@@ -1,12 +1,19 @@
 from typing import Iterable
 
-from ..context import Ctx
+from ..context import Ctx, write_lock
 from ..policy import ROLES, BookbotError, Principal, require
 
 
 def identify(ctx: Ctx, channel: str, channel_user_id: str, name: str, admin_ids: Iterable[str] = ()) -> Principal:
     """Map a chat identity to a user row, creating a customer on first contact."""
     cid = str(channel_user_id)
+    with write_lock:  # two quick first messages must not create two users
+        user = _find_or_register(ctx, channel, cid, name, admin_ids)
+    role = user["role"].strip().lower()  # owners edit this column by hand
+    return Principal(user_id=user["id"], role=role if role in ROLES else "customer", name=user["name"])
+
+
+def _find_or_register(ctx: Ctx, channel: str, cid: str, name: str, admin_ids: Iterable[str]) -> dict:
     user = next(
         (u for u in ctx.store.all("users") if u["channel"] == channel and u["channel_user_id"] == cid),
         None,
@@ -20,7 +27,11 @@ def identify(ctx: Ctx, channel: str, channel_user_id: str, name: str, admin_ids:
         ctx.audit(Principal(user["id"], role, name), "user.register", user["id"], channel)
     elif cid in set(admin_ids) and user["role"] != "admin":
         user = ctx.store.update("users", "id", user["id"], {"role": "admin"})
-    return Principal(user_id=user["id"], role=user["role"] or "customer", name=user["name"])
+    return user
+
+
+def name_of(ctx: Ctx, user_id: str) -> str:
+    return next((u["name"] for u in ctx.store.all("users") if u["id"] == user_id), "unknown user")
 
 
 def my_profile(ctx: Ctx, p: Principal) -> dict:

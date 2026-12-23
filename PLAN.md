@@ -42,7 +42,7 @@ badminton court, studio). Build signal = 3/5 feel strong pain.
 | Storage | Google Sheet (one spreadsheet per business) behind a `Store` interface | Owner-readable; swap to SQLite/Postgres later without touching services |
 | Row-level permissions | **Enforced by the bot, not by Sheets** | Sheets sharing is whole-file; hidden rows are cosmetic. Only the owner/admins + the service account get the sheet. Staff/customers only ever see data through the bot |
 | Identity | From the channel (Telegram user id), never from the LLM | LLM can't escalate itself; principal is injected into every tool call |
-| Authorisation | In the service layer (`policy.py`), not the prompt | Prompt injection can't bypass it |
+| Authorisation | In the service layer (`policy.py`), not the prompt | Prompt injection can't bypass it. Risky agent actions also need a button press, because an admin's agent reads text customers wrote |
 | Concurrency | Single bot process + async lock around read-check-write; re-read before booking | Sheets has no transactions |
 | API quota | Sheets: 60 req/min per user (service account = one user), 300/min per project. In-process cache (TTL) + invalidate on write | Stays well under quota for an SME |
 | Timestamps | ISO-8601 with offset in the business timezone (e.g. `2026-12-11T10:00:00+08:00`) | Unambiguous *and* readable by the owner in the sheet |
@@ -86,7 +86,7 @@ the `users` tab.
 **settings** — `key, value`
 `business_name, timezone (Asia/Kuala_Lumpur), currency (MYR), hold_minutes (30),
 cancel_cutoff_hours (24), reminder_hours (24,2), payment_instructions,
-pay_reminder_minutes (60)`
+pay_reminder_minutes (15, must be under hold_minutes)`
 
 **users** — `id, channel, channel_user_id, name, phone, role, created_at`
 
@@ -101,16 +101,18 @@ Multiple rows per day allowed (split shifts).
 **overrides** — `id, resource_id ('*' = all), date, start, end, kind, reason, created_by`
 - `closed` with blank start/end → whole day off (leave, holiday)
 - `closed` with start/end → block that window (meeting, maintenance)
+- `cancelled` → undone, kept as history
 - `open` → **replaces** weekly hours for that date (special opening, OT)
 Resolution per date: open overrides (if any) replace weekly hours → subtract all closed.
 
 **bookings** — `id, resource_id, customer_user_id, start, end, status, price, discount,
 amount_due, voucher_code, payment_status, payment_ref, form_answers (JSON),
-reminders_sent, created_by, created_at, updated_at`
+reminders_sent, created_by, created_at, updated_at, hold_until`
 - `status`: `pending_payment → confirmed → completed | no_show`, any → `cancelled`
 - `payment_status`: `unpaid → claimed → paid` (reject → back to `unpaid`), `waived`
 - Free bookings (amount_due 0) go straight to `confirmed` / `waived`.
-- Unpaid `pending_payment` older than `hold_minutes` → auto-cancel (slot released).
+- Unpaid `pending_payment` past `hold_until` → auto-cancel (slot released). Set to now +
+  `hold_minutes` on booking, and again when an admin rejects a claim.
 
 **vouchers** — `code, kind (percent|fixed|pass), value, max_uses, used, valid_from,
 valid_to, resource_ids (comma, blank=all), user_id (blank=anyone), active`
@@ -121,7 +123,7 @@ valid_to, resource_ids (comma, blank=all), user_id (blank=anyone), active`
 Resource with `form_id` → agent asks these questions before booking; answers validated
 and stored as JSON in `bookings.form_answers`.
 
-**audit** — `at, actor_user_id, role, action, target, detail` (append-only, every write).
+**audit** — `at, actor_user_id, role, action, target, detail, via` (append-only, every write).
 
 ---
 

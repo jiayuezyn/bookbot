@@ -1,3 +1,4 @@
+import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -15,9 +16,12 @@ DEFAULT_SETTINGS = {
     "hold_minutes": "30",
     "cancel_cutoff_hours": "24",
     "reminder_hours": "24,2",
-    "pay_reminder_minutes": "60",
+    "pay_reminder_minutes": "15",
     "payment_instructions": "Please transfer to <bank / DuitNow> and reply 'paid' with the reference.",
 }
+
+# Sheets has no transactions: every check-then-write in this process holds this lock.
+write_lock = threading.RLock()
 
 
 @dataclass
@@ -37,7 +41,7 @@ class Ctx:
 
     def settings(self) -> dict:
         s = dict(DEFAULT_SETTINGS)
-        s.update({r["key"]: r["value"] for r in self.store.all("settings") if r["key"]})
+        s.update({r["key"]: r["value"] for r in self.store.all("settings") if r["key"] and r["value"]})
         return s
 
     @property
@@ -64,5 +68,5 @@ class Ctx:
     def audit(self, p: Principal, action: str, target: str, detail: str = "") -> None:
         self.store.insert("audit", {
             "at": self.stamp(), "actor_user_id": p.user_id, "role": p.role,
-            "action": action, "target": target, "detail": detail,
+            "action": action, "target": target, "detail": detail, "via": p.via,
         })

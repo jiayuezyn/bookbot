@@ -28,7 +28,10 @@ class AnthropicProvider:
     """Claude via the official SDK. Credentials: ANTHROPIC_API_KEY or `ant auth login`."""
 
     # Server-side refusal fallback is supported on these; others just stop on refusal.
-    FALLBACK_MODELS = ("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1")
+    FALLBACK_MODELS = (
+        "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5",
+        "claude-fable-5-2", "claude-fable-5-1",
+    )
 
     def __init__(self, model: str, effort: str = "low"):
         import anthropic
@@ -59,7 +62,9 @@ class AnthropicProvider:
             return Completion({"role": "assistant", "content": "Sorry, I can't help with that."},
                               "Sorry, I can't help with that.")
         text = "".join(b.text for b in resp.content if b.type == "text").strip()
-        calls = [ToolCall(b.id, b.name, dict(b.input)) for b in resp.content if b.type == "tool_use"]
+        # Any other stop reason (e.g. max_tokens) can leave a half-written tool call: don't run it.
+        calls = [ToolCall(b.id, b.name, dict(b.input)) for b in resp.content if b.type == "tool_use"] \
+            if resp.stop_reason == "tool_use" else []
         return Completion({"role": "assistant", "content": resp.content}, text, calls)
 
     def tool_results(self, results: list[tuple[str, str, bool]]) -> list[dict]:

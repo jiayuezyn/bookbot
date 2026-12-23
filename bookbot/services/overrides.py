@@ -53,6 +53,21 @@ def add_override(
     return {"override": row, "clashing_bookings": affected}
 
 
+def cancel_override(ctx: Ctx, p: Principal, override_id: str) -> dict:
+    """Undo a leave / closure / special opening. The row stays, as history."""
+    require(p, "staff", "admin")
+    o = next((o for o in ctx.store.all("overrides", fresh=True) if o["id"] == override_id.strip().upper()), None)
+    if not o or o["kind"] not in KINDS:
+        raise BookbotError(f"Schedule change '{override_id}' not found.")
+    if o["resource_id"] == "*":
+        require(p, "admin")
+    else:
+        require_manage(p, get_resource(ctx, o["resource_id"]))
+    row = ctx.store.update("overrides", "id", o["id"], {"kind": "cancelled"})
+    ctx.audit(p, "override.cancel", o["id"], f"{o['resource_id']} {o['date']} {o['kind']}")
+    return row
+
+
 def list_overrides(ctx: Ctx, p: Principal, resource_id: str = "", date_from: str = "") -> list[dict]:
     require(p, "staff", "admin")
     lo = parse_date(date_from) if date_from else ctx.now().date()
@@ -60,7 +75,7 @@ def list_overrides(ctx: Ctx, p: Principal, resource_id: str = "", date_from: str
         resource_id = get_resource(ctx, resource_id)["id"]
     out = []
     for o in ctx.store.all("overrides"):
-        if parse_date(o["date"]) < lo or (resource_id and o["resource_id"] not in (resource_id, "*")):
+        if o["kind"] not in KINDS or parse_date(o["date"]) < lo or (resource_id and o["resource_id"] not in (resource_id, "*")):
             continue
         out.append(o)
     return sorted(out, key=lambda o: o["date"])

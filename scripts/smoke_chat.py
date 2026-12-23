@@ -10,16 +10,20 @@ notifications, timings, and the final bookings table, then checks a few outcomes
 
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bookbot.agent.agent import Agent  # noqa: E402
+from bookbot.agent.tools import press_button  # noqa: E402
 from bookbot.config import Config  # noqa: E402
 from bookbot.context import Ctx  # noqa: E402
 from bookbot.demo import demo_store  # noqa: E402
 from bookbot.policy import SYSTEM  # noqa: E402
 from bookbot.services import bookings, users  # noqa: E402
+
+NOW = datetime.fromisoformat("2026-12-13T09:00:00+08:00")  # the script below books for the next day
 
 SCRIPT = [
     ("cust", "Hi, what can I book here?"),
@@ -48,18 +52,20 @@ def main() -> int:
     agent = Agent(cfg.make_provider())
     total = 0.0
     for who, text in script:
-        ctx = Ctx(store)
+        ctx = Ctx(store, clock=lambda: NOW)
         p = users.identify(ctx, "console", who, who)
         t0 = time.perf_counter()
         answer = agent.reply(ctx, p, text)
         dt = time.perf_counter() - t0
         total += dt
         print(f"[{who}/{p.role}] {text}\n  → ({dt:.1f}s) {answer}")
-        for n in ctx.outbox:
+        for n in list(ctx.outbox):
             print(f"    📨 {n.user_id}: {n.text}")
+            if n.user_id == p.user_id and n.actions and n.actions[0][1].startswith("act:"):
+                print(f"    👆 {who} presses Confirm: {press_button(ctx, p, n.actions[0][1])}")
         print()
 
-    ctx = Ctx(store)
+    ctx = Ctx(store, clock=lambda: NOW)
     rows = bookings.list_bookings(ctx, SYSTEM, limit=200)
     print("Bookings:")
     for b in rows:

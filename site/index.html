@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bookbot: take bookings by chat, keep them in a Google Sheet</title>
+<meta name="description" content="A free, open-source booking assistant for small businesses. Customers book on Telegram, you approve payments with a button, and everything lands in your own Google Sheet.">
+<meta property="og:title" content="bookbot: take bookings by chat, keep them in a Google Sheet">
+<meta property="og:description" content="Free and open source. Customers book on Telegram, you approve payments with a button, and everything lands in your own Google Sheet.">
+<meta property="og:type" content="website"><meta property="og:url" content="https://jiayuezyn.github.io/bookbot/">
+<meta property="og:image" content="https://jiayuezyn.github.io/bookbot/preview.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23086b45'/%3E%3Cpath d='M8 9h16v11H15l-5 4v-4H8z' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+  :root{--ink:#10241c;--soft:#4b5f56;--line:#cfdad4;--head:#eef4f0;--green:#086b45;--bubble:#d9f3e3;--mark:#ffe66b;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,Menlo,Consolas,monospace}
+  *{box-sizing:border-box} html{scroll-behavior:smooth;scroll-padding-top:20px}
+  body{margin:0;background:#fff;color:var(--ink);font:17px/1.6 var(--sans)}
+  .w{max-width:1120px;margin:0 auto;padding:0 24px}
+  a{color:var(--green)} :focus-visible{outline:3px solid #2a7de1;outline-offset:2px}
+  nav{display:flex;flex-wrap:wrap;gap:8px 26px;align-items:center;padding:20px 0} nav a{text-decoration:none;color:var(--ink)} nav a:hover{text-decoration:underline}
+  nav .logo{font-weight:750;font-size:20px;margin-right:auto;color:var(--green)}
+  h1{font-size:clamp(36px,5.4vw,62px);line-height:1.05;letter-spacing:-.032em;font-weight:780;margin:0;max-width:15ch;text-wrap:balance}
+  h2{font-size:clamp(27px,3.4vw,38px);line-height:1.15;letter-spacing:-.022em;font-weight:740;margin:0 0 14px;max-width:24ch;text-wrap:balance}
+  h3{font-size:18px;margin:0 0 4px} p{margin:0 0 14px;max-width:62ch} .soft{color:var(--soft)}
+  .btn{display:inline-block;font:650 17px var(--sans);padding:13px 22px;border-radius:9px;border:2px solid var(--green);text-decoration:none;cursor:pointer;background:#fff;color:var(--green)}
+  .btn.main{background:var(--green);color:#fff} .btn:hover{background:#05573a;border-color:#05573a;color:#fff}
+  .hero{padding:44px 0 28px;display:grid;grid-template-columns:1.25fr 1fr;gap:20px 56px;align-items:end}
+  .hero p{font-size:19px} .cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:22px}
+  /* the walkthrough: chat on the left writes the row on the right */
+  .story{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:20px 0 90px}
+  .steps{display:grid;grid-template-columns:repeat(4,1fr);background:var(--head);border-bottom:1px solid var(--line)}
+  .steps button{font:600 15px var(--sans);color:var(--soft);background:none;border:0;border-right:1px solid var(--line);padding:13px 10px;cursor:pointer}
+  .steps button:last-child{border:0} .steps button:hover{color:var(--ink)} .steps [aria-selected=true]{background:#fff;color:var(--green);box-shadow:inset 0 3px var(--green)}
+  .stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)} .chat{padding:22px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:9px;min-height:330px}
+  .who{font-size:14px;color:var(--soft)} .b{padding:9px 13px;border-radius:14px;max-width:85%;background:#f1f4f2;align-self:flex-start;font-size:16px;line-height:1.45} .b.me{background:var(--bubble);align-self:flex-end}
+  .keys{display:flex;gap:7px;margin-top:8px} .keys span{background:#fff;border:1px solid #a9bcb2;border-radius:7px;padding:3px 12px;font-size:15px} .keys .hit{background:var(--green);border-color:var(--green);color:#fff}
+  .sheet{overflow:auto} .sheet table{border-collapse:collapse;width:100%;font:14px/1.4 var(--mono)} .sheet td,.sheet th{border-bottom:1px solid var(--line);padding:9.5px 14px;text-align:left;font-weight:400}
+  .sheet th{width:42%;background:var(--head);color:var(--soft);border-right:1px solid var(--line)} .sheet td.hot{background:var(--mark)} caption{caption-side:top;text-align:left;padding:11px 14px;font:600 14px var(--sans);border-bottom:1px solid var(--line)}
+  section{padding:0 0 92px} .two{display:grid;grid-template-columns:1fr 1.15fr;gap:20px 64px;align-items:start}
+  .roles{width:100%;border-collapse:collapse;margin-top:22px} .roles th,.roles td{border:1px solid var(--line);padding:13px 16px;vertical-align:top;text-align:left} .roles thead th{background:var(--head)} .roles tbody th{white-space:nowrap}
+  .scroll{overflow-x:auto} .say{font-style:normal;background:var(--bubble);border-radius:10px;padding:2px 9px;display:inline-block;margin:0 0 5px}
+  .band{background:var(--green);color:#fff;padding:78px 0;margin-bottom:92px} .band p{color:#dcefe5} .card{background:#fff;color:var(--ink);border-radius:14px;padding:20px 22px;font-size:16px} .card ul{margin:6px 0 4px;padding-left:20px}
+  dl{margin:0;display:grid;grid-template-columns:repeat(2,1fr);gap:26px 56px} dt{font-weight:680} dd{margin:2px 0 0;color:var(--soft)}
+  pre{background:var(--ink);color:#e6f2ec;border-radius:12px;padding:18px 20px;overflow:auto;font:14.5px/1.75 var(--mono);margin:0} pre i{color:#93b5a4;font-style:normal}
+  .needs{margin:0;padding-left:22px} .needs li{margin-bottom:9px}
+  details{border-top:1px solid var(--line);padding:15px 0} details:last-of-type{border-bottom:1px solid var(--line)} summary{font-weight:650;cursor:pointer} details p{margin:9px 0 0;color:var(--soft)}
+  footer{border-top:1px solid var(--line);padding:26px 0 40px;color:var(--soft);font-size:15px}
+  @media(max-width:820px){.hero,.two,.stage,dl{grid-template-columns:minmax(0,1fr)}.hero{padding-top:20px}.chat{border-right:0;border-bottom:1px solid var(--line);min-height:300px}.steps button{padding:12px 4px;font-size:14px}section{padding-bottom:68px}.band{padding:56px 0;margin-bottom:68px}.story{margin-bottom:68px}.roles{min-width:560px}}
+  @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style></head>
+<body>
+<div class="w">
+<nav aria-label="Main"><a class="logo" href="#top">bookbot</a><a href="#roles">Who does what</a><a href="#setup">Set it up</a><a href="#questions">Questions</a><a href="https://github.com/jiayuezyn/bookbot">GitHub</a></nav>
+<main id="top">
+  <div class="hero">
+    <h1>Take bookings by chat. Keep them in a Google Sheet.</h1>
+    <div>
+      <p>bookbot is a free, open-source assistant for salons, studios, tuition centres and anyone who rents out rooms or machines. Customers book on Telegram. You approve payments with a button.</p>
+      <div class="cta"><a class="btn main" href="demo/">Try the demo</a><a class="btn" href="#setup">Set it up</a></div>
+    </div>
+  </div>
+
+  <div class="story">
+    <div class="steps" role="tablist" aria-label="One booking, start to finish"></div>
+    <div class="stage" id="stage" role="tabpanel">
+      <div class="chat" id="chat"></div>
+      <div class="sheet"><table><caption>The same booking in your sheet</caption><tbody id="row"></tbody></table></div>
+    </div>
+  </div>
+
+  <section id="roles">
+    <h2>One bot, and everyone sees only their part</h2>
+    <p class="soft">You, your staff and your customers all message the same bot. It knows who is writing from their Telegram account. Only you see the sheet.</p>
+    <div class="scroll"><table class="roles">
+      <thead><tr><th scope="col">Who</th><th scope="col">They write</th><th scope="col">They can see</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Customers</th><td><em class="say">Any slot Saturday morning?</em><br><em class="say">Boleh tukar ke pukul 3?</em></td><td>Free times, prices and their own bookings</td></tr>
+        <tr><th scope="row">Staff</th><td><em class="say">I'm on leave next Friday</em><br><em class="say">What's my day tomorrow?</em></td><td>Bookings for the services they run</td></tr>
+        <tr><th scope="row">Owner</th><td><em class="say">Who hasn't paid?</em><br><em class="say">Create RAYA20, 20% off, 50 uses</em></td><td>Everything, including payments, vouchers and the full history</td></tr>
+      </tbody></table></div>
+  </section>
+</main>
+</div>
+
+<div class="band"><div class="w two">
+  <div><h2>The AI asks. You decide.</h2>
+    <p>The AI understands the message, but fixed rules check the slots, prices and permissions. It can't double-book or make up a discount.</p>
+    <p>When the AI wants to approve a payment, create a voucher, change someone's role or cancel a customer's booking for you, it has to ask first. Nothing changes until you press Confirm, and the history shows who did what.</p></div>
+  <div class="card"><strong>Confirm: verify payment?</strong><ul><li>Haircut with Amy, Tue 29 Dec 11:00</li><li>Ali, MYR 20.00 claimed</li><li>ref: DN998877</li></ul><div class="keys"><span class="hit">✅ Confirm</span><span>❌ Cancel</span></div></div>
+</div></div>
+
+<div class="w">
+  <section>
+    <h2>The dull parts, handled</h2>
+    <dl>
+      <div><dt>People, rooms and machines</dt><dd>One stylist, one meeting room or three washing machines booked at the same time.</dd></div>
+      <div><dt>Leave and public holidays</dt><dd>Block a day by chat. bookbot tells you which bookings clash.</dd></div>
+      <div><dt>Deposits</dt><dd>Unpaid slots get a reminder, then open up again by themselves.</dd></div>
+      <div><dt>Fewer no-shows</dt><dd>Customers get a reminder 24 hours and 2 hours before. You can change the times.</dd></div>
+      <div><dt>Vouchers and packages</dt><dd>Percent off, fixed amount off, or a prepaid pass such as 10 sessions.</dd></div>
+      <div><dt>Questions before booking</dt><dd>Ask for hair length, a student's level or anything else you need to know.</dd></div>
+    </dl>
+  </section>
+
+  <section id="setup">
+    <div class="two">
+      <div><h2>Set it up</h2>
+        <p class="soft">bookbot is an early version, so setup needs someone comfortable with a command line. You will need:</p>
+        <ol class="needs"><li>A Telegram bot, free from @BotFather</li><li>A Google Sheet and a Google service account</li><li>A computer or server that stays on</li><li>An AI model: Claude (pay per use), or a free one on your own computer (small ones make more mistakes)</li></ol>
+        <p><a href="https://github.com/jiayuezyn/bookbot#readme">Read the full setup guide</a></p></div>
+      <pre tabindex="0" aria-label="Setup commands"><code>git clone https://github.com/jiayuezyn/bookbot
+cd bookbot && pip install -e .
+
+<i># asks for your bot token and sheet</i>
+python -m bookbot setup
+
+<i># creates the tabs, with sample services</i>
+python -m bookbot init-sheet --demo
+
+<i># start taking bookings</i>
+python -m bookbot run</code></pre>
+    </div>
+  </section>
+
+  <section id="questions">
+    <h2>Questions</h2>
+    <details><summary>What does it cost?</summary><p>bookbot is free under the MIT licence. You pay for the AI model if you choose Claude, and for a server if you use one.</p></details>
+    <details><summary>Does it work with WhatsApp?</summary><p>Not yet. Telegram works today and WhatsApp is next on the plan.</p></details>
+    <details><summary>Does it take payments?</summary><p>No. It shows your bank transfer or DuitNow details, the customer sends a reference, and you check and approve it. Automatic payment is planned.</p></details>
+    <details><summary>Where does my customers' data go?</summary><p>Bookings are kept in your own Google Sheet. Messages pass through Telegram and the AI model you choose. If the model runs on your own computer, the AI part stays there.</p></details>
+    <details><summary>How big a business can it handle?</summary><p>It is made for one small business. A Google Sheet gets slow with many thousands of bookings.</p></details>
+  </section>
+
+  <section><h2>See it work before you install anything</h2><p class="soft">Play the customer, the stylist and the owner in your browser. No sign-up, and nothing you enter leaves the page.</p><div class="cta"><a class="btn main" href="demo/">Try the demo</a></div></section>
+  <footer>Made by <a href="https://jiayuezyn.github.io/">Jiayue Tan</a>. <a href="https://github.com/jiayuezyn/bookbot">Source on GitHub</a>, MIT licence.</footer>
+</div>
+<script>
+// Replies and values match what bookbot really sends for this booking.
+const row = {customer: "Ali", resource: "Haircut with Amy", start: "2026-12-29 11:00", amount_due: "20.00", status: "pending_payment", payment_status: "unpaid", payment_ref: "", reminders_sent: ""};
+const STEPS = [
+  {name: "Book", who: "Ali, customer", chat: [["me", "Haircut with Amy tomorrow at 11? Long hair"], ["", "11:00 is free. RM50, with a RM20 deposit to hold it. Shall I book it?"], ["me", "Yes please"], ["", "Held for you. Pay RM20 by DuitNow within 30 minutes to keep the slot."]], set: {}, hot: ["customer", "resource", "start", "amount_due", "status", "payment_status"]},
+  {name: "Pay", who: "Ali, customer", chat: [["me", "Paid, ref DN998877"], ["", "Thanks! The team will verify the payment and confirm shortly."]], set: {payment_status: "claimed", payment_ref: "DN998877"}},
+  {name: "Approve", who: "You, owner", chat: [["", "Payment claimed by Ali: Haircut with Amy, Tue 29 Dec 11:00. MYR 20.00, ref: DN998877", true], ["", "Verified. Ali has been told."]], set: {payment_status: "paid", status: "confirmed"}},
+  {name: "Remind", who: "Ali, customer", chat: [["", "Reminder: Haircut with Amy, Tue 29 Dec 11:00 (in about 2h). Reply here to cancel or reschedule."]], set: {reminders_sent: "24h,2h"}},
+];
+const el = (tag, cls, text) => Object.assign(document.createElement(tag), {className: cls || "", textContent: text || ""});
+const tabs = document.querySelector(".steps");
+function show(i) {
+  const s = STEPS[i], now = Object.assign({}, row, ...STEPS.slice(0, i + 1).map((x) => x.set)), hot = s.hot || Object.keys(s.set);
+  [...tabs.children].forEach((b, j) => { b.setAttribute("aria-selected", i === j); b.tabIndex = i === j ? 0 : -1; });
+  document.getElementById("chat").replaceChildren(el("div", "who", s.who), ...s.chat.map(([who, text, keys]) => {
+    const b = el("div", "b " + who, text);
+    if (keys) { const k = el("div", "keys"); k.append(el("span", "hit", "✅ Verify"), el("span", "", "❌ Reject")); b.append(k); }
+    return b;
+  }));
+  document.getElementById("row").replaceChildren(...Object.entries(now).map(([k, v]) => {
+    const tr = el("tr"), th = el("th", "", k); th.scope = "row"; tr.append(th, el("td", hot.includes(k) ? "hot" : "", v || "\u00a0")); return tr;
+  }));
+}
+STEPS.forEach((s, i) => { const b = el("button", "", `${i + 1}. ${s.name}`); b.setAttribute("role", "tab"); b.setAttribute("aria-controls", "stage"); b.onclick = () => show(i); tabs.append(b); });
+tabs.onkeydown = (e) => { const d = {ArrowRight: 1, ArrowLeft: -1}[e.key]; if (!d) return; const i = ([...tabs.children].indexOf(document.activeElement) + d + 4) % 4; show(i); tabs.children[i].focus(); };
+show(0);
+</script>
+</body></html>

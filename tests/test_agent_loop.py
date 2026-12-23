@@ -14,7 +14,7 @@ class ScriptedProvider:
         self.seen = []
 
     def complete(self, system, messages, tools):
-        self.seen.append({"messages": list(messages), "tools": [t.name for t in tools]})
+        self.seen.append({"system": "\n".join(system), "messages": list(messages), "tools": [t.name for t in tools]})
         return self.turns.pop(0)
 
     def tool_results(self, results):
@@ -36,6 +36,7 @@ def test_agent_runs_tools_as_the_channel_user(ctx):
     assert "09:00" in json.loads(results["1"])["free"]["2026-12-14"]
     assert "not available" in json.loads(results["2"])["error"]
     assert "verify_payment" not in provider.seen[0]["tools"]
+    assert "- R-AMY: Haircut with Amy (has a form)" in provider.seen[0]["system"]  # or the model invents ids
 
     # Next turn sees text plus one-line tool notes, not the raw tool transcript.
     provider.turns.append(Completion({"role": "assistant", "content": "ok"}, "ok [tools used: x]", []))

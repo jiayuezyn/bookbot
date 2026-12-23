@@ -1,25 +1,54 @@
 """Booking lifecycle and manual payment verification."""
 
 import json
-import threading
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
-from ..context import Ctx
-from ..policy import BookbotError, Forbidden, Principal, can_manage, require, require_manage
+from ..context import Ctx, write_lock
+from ..policy import SYSTEM, BookbotError, Forbidden, Principal, can_manage, require, require_manage
 from ..timeutil import fmt_dt, parse_date, parse_dt
 from . import forms, pricing
 from .availability import ACTIVE_STATUSES, check_slot, end_for, get_resource, parse_start, resource_or_none
 
-# Sheets has no transactions: serialise every check-then-write in this process.
-_write_lock = threading.Lock()
-
 FINAL_STATUSES = ("completed", "no_show")
+
+# The whole booking lifecycle (vertebra's rule: one owner per fact, declared moves only).
+# move -> (allowed status, allowed payment_status or None for any, what changes)
+_PENDING = ("pending_payment",)
+MOVES: dict[str, tuple[tuple, Optional[tuple], dict]] = {
+    "booking.cancel": (ACTIVE_STATUSES, None, {"status": "cancelled"}),
+    "booking.expire": (_PENDING, ("unpaid",), {"status": "cancelled"}),
+    "booking.reschedule": (ACTIVE_STATUSES, None, {}),
+    "booking.completed": (("confirmed",), None, {"status": "completed"}),
+    "booking.no_show": (("confirmed",), None, {"status": "no_show"}),
+    "payment.claim": (_PENDING, ("unpaid", "claimed"), {"payment_status": "claimed"}),
+    "payment.verify": (_PENDING, ("unpaid", "claimed"), {"payment_status": "paid", "status": "confirmed"}),
+    "payment.reject": (_PENDING, ("claimed",), {"payment_status": "unpaid"}),
+}
+
+
+def _check_move(b: dict, move: str) -> None:
+    statuses, payments, _ = MOVES[move]
+    if b["status"] not in statuses or (payments and b["payment_status"] not in payments):
+        raise BookbotError(
+            f"Can't {move.split('.')[1]} {b['id']}: it is {b['status']}, payment {b['payment_status']}."
+        )
+
+
+def _move(ctx: Ctx, p: Principal, b: dict, move: str, detail: str = "", **fields) -> dict:
+    """The only way an existing booking changes. Hold write_lock from reading `b` until this returns."""
+    _check_move(b, move)
+    changes = MOVES[move][2]
+    row = ctx.store.update("bookings", "id", b["id"], {**changes, **fields, "updated_at": ctx.stamp()})
+    if changes.get("status") == "cancelled" and b["voucher_code"]:
+        pricing.use_voucher(ctx, b["voucher_code"], -1)
+    ctx.audit(p, move, b["id"], detail)
+    return row
 
 
 def _get(ctx: Ctx, booking_id: str) -> dict:
-    b = next((b for b in ctx.store.all("bookings") if b["id"] == booking_id.strip().upper()), None)
+    b = next((b for b in ctx.store.all("bookings", fresh=True) if b["id"] == booking_id.strip().upper()), None)
     if not b:
         raise BookbotError(f"Booking '{booking_id}' not found.")
     return b
@@ -60,10 +89,17 @@ def _view(ctx: Ctx, p: Principal, b: dict, resource: dict) -> dict:
     return out
 
 
-def _label(ctx: Ctx, b: dict) -> str:
+def label(ctx: Ctx, b: dict) -> str:
     r = resource_or_none(ctx, b["resource_id"]) or {}
     start = parse_dt(b["start"], ctx.tz)
     return f"{b['id']} · {r.get('name', b['resource_id'])} · {start:%a %d %b %H:%M}"
+
+
+def summary(ctx: Ctx, booking_id: str) -> str:
+    """One line for a confirm button: enough for a person to spot the wrong booking."""
+    b = _get(ctx, booking_id)
+    return (f"{label(ctx, b)} · {_user(ctx, b['customer_user_id']).get('name', '?')} · {b['status']} · "
+            f"{ctx.settings()['currency']} {b['amount_due']} {b['payment_status']} · ref: {b['payment_ref'] or '-'}")
 
 
 def create_booking(
@@ -82,7 +118,7 @@ def create_booking(
     answers = forms.validate(ctx, resource["form_id"], form_answers)
     begin = parse_start(ctx, start)
 
-    with _write_lock:
+    with write_lock:
         check_slot(ctx, resource, begin)
         q = pricing.compute(ctx, resource, voucher_code, customer_user_id)
         due = Decimal(q["amount_due_now"])
@@ -95,6 +131,7 @@ def create_booking(
             "voucher_code": q["voucher_code"], "payment_status": "unpaid" if due > 0 else "waived",
             "payment_ref": "", "form_answers": json.dumps(answers) if answers else "",
             "reminders_sent": "", "created_by": p.user_id, "created_at": stamp, "updated_at": stamp,
+            "hold_until": _new_hold(ctx) if due > 0 else "",
         })
         if q["voucher_code"]:
             pricing.use_voucher(ctx, q["voucher_code"], +1)
@@ -108,7 +145,7 @@ def create_booking(
             f"or the slot is released. {settings['payment_instructions']}"
         )
     if p.user_id != customer_user_id:
-        ctx.notify(customer_user_id, f"New booking: {_label(ctx, row)} ({row['status']}).")
+        ctx.notify(customer_user_id, f"New booking: {label(ctx, row)} ({row['status']}).")
     return view
 
 
@@ -149,16 +186,12 @@ def _check_customer_cutoff(ctx: Ctx, p: Principal, b: dict) -> None:
 
 
 def cancel_booking(ctx: Ctx, p: Principal, booking_id: str, reason: str = "") -> dict:
-    with _write_lock:
+    with write_lock:
         b, r = _get_for(ctx, p, booking_id)
-        if b["status"] not in ACTIVE_STATUSES:
-            raise BookbotError(f"Booking {b['id']} is already {b['status']}.")
+        _check_move(b, "booking.cancel")
         _check_customer_cutoff(ctx, p, b)
-        row = ctx.store.update("bookings", "id", b["id"], {"status": "cancelled", "updated_at": ctx.stamp()})
-        if b["voucher_code"]:
-            pricing.use_voucher(ctx, b["voucher_code"], -1)
-    ctx.audit(p, "booking.cancel", b["id"], reason)
-    msg = f"Cancelled: {_label(ctx, b)}" + (f" — {reason}" if reason else "")
+        row = _move(ctx, p, b, "booking.cancel", reason)
+    msg = f"Cancelled: {label(ctx, b)}" + (f" — {reason}" if reason else "")
     if p.user_id != b["customer_user_id"]:
         ctx.notify(b["customer_user_id"], msg)
     if b["payment_status"] in ("paid", "claimed"):
@@ -167,21 +200,18 @@ def cancel_booking(ctx: Ctx, p: Principal, booking_id: str, reason: str = "") ->
 
 
 def reschedule_booking(ctx: Ctx, p: Principal, booking_id: str, new_start: str) -> dict:
-    with _write_lock:
+    with write_lock:
         b, r = _get_for(ctx, p, booking_id)
-        if b["status"] not in ACTIVE_STATUSES:
-            raise BookbotError(f"Booking {b['id']} is {b['status']} and can't be moved.")
+        _check_move(b, "booking.reschedule")
         _check_customer_cutoff(ctx, p, b)
         resource = get_resource(ctx, b["resource_id"])
         begin = parse_start(ctx, new_start)
         check_slot(ctx, resource, begin, exclude_booking_id=b["id"])
-        row = ctx.store.update("bookings", "id", b["id"], {
-            "start": fmt_dt(begin, ctx.tz), "end": fmt_dt(end_for(resource, begin), ctx.tz),
-            "reminders_sent": "", "updated_at": ctx.stamp(),
-        })
-    ctx.audit(p, "booking.reschedule", b["id"], f"{b['start']} -> {row['start']}")
+        start, end = fmt_dt(begin, ctx.tz), fmt_dt(end_for(resource, begin), ctx.tz)
+        row = _move(ctx, p, b, "booking.reschedule", f"{b['start']} -> {start}",
+                    start=start, end=end, reminders_sent="")
     if p.user_id != b["customer_user_id"]:
-        ctx.notify(b["customer_user_id"], f"Rescheduled: {_label(ctx, row)}")
+        ctx.notify(b["customer_user_id"], f"Rescheduled: {label(ctx, row)}")
     return _view(ctx, p, row, r)
 
 
@@ -189,58 +219,78 @@ def set_booking_status(ctx: Ctx, p: Principal, booking_id: str, status: str) -> 
     require(p, "staff", "admin")
     if status not in FINAL_STATUSES:
         raise BookbotError(f"status must be one of {FINAL_STATUSES}.")
-    b, r = _get_for(ctx, p, booking_id)
-    if b["status"] != "confirmed":
-        raise BookbotError(f"Only confirmed bookings can be marked {status} (this one is {b['status']}).")
-    row = ctx.store.update("bookings", "id", b["id"], {"status": status, "updated_at": ctx.stamp()})
-    ctx.audit(p, f"booking.{status}", b["id"])
+    with write_lock:
+        b, r = _get_for(ctx, p, booking_id)
+        if parse_dt(b["start"], ctx.tz) > ctx.now():  # would free a slot that is still to come
+            raise BookbotError(f"{b['id']} hasn't started yet. Cancel or reschedule it instead.")
+        row = _move(ctx, p, b, f"booking.{status}")
     return _view(ctx, p, row, r)
 
 
 def claim_payment(ctx: Ctx, p: Principal, booking_id: str, reference: str = "") -> dict:
     """Customer says they paid; an admin must verify before it counts."""
     require(p, "customer")
-    b, r = _get_for(ctx, p, booking_id)
-    if b["status"] != "pending_payment" or b["payment_status"] not in ("unpaid", "claimed"):
-        raise BookbotError(f"Booking {b['id']} doesn't need payment (status {b['status']}, {b['payment_status']}).")
-    row = ctx.store.update("bookings", "id", b["id"], {
-        "payment_status": "claimed", "payment_ref": reference, "updated_at": ctx.stamp(),
-    })
-    ctx.audit(p, "payment.claim", b["id"], reference)
+    with write_lock:
+        b, r = _get_for(ctx, p, booking_id)
+        row = _move(ctx, p, b, "payment.claim", reference, payment_ref=reference)
     ctx.notify_admins(
-        f"Payment claimed by {p.name or p.user_id}: {_label(ctx, b)} · "
+        f"Payment claimed by {p.name or p.user_id}: {label(ctx, b)} · "
         f"{ctx.settings()['currency']} {b['amount_due']} · ref: {reference or '-'}",
-        actions=[("✅ Verify", f"pay:ok:{b['id']}"), ("❌ Reject", f"pay:no:{b['id']}")],
+        actions=verify_buttons(b["id"]),
     )
     view = _view(ctx, p, row, r)
     view["next_step"] = "Thanks! The team will verify the payment and confirm shortly."
     return view
 
 
+def verify_buttons(booking_id: str) -> list[tuple[str, str]]:
+    return [("✅ Verify", f"pay:ok:{booking_id}"), ("❌ Reject", f"pay:no:{booking_id}")]
+
+
 def verify_payment(ctx: Ctx, p: Principal, booking_id: str, approve: bool, note: str = "") -> dict:
     require(p, "admin")
-    with _write_lock:
+    with write_lock:
         b, r = _get_for(ctx, p, booking_id)
-        if b["payment_status"] not in ("claimed", "unpaid"):
-            raise BookbotError(f"Booking {b['id']} payment is already {b['payment_status']}.")
-        if b["status"] == "cancelled":
-            raise BookbotError(f"Booking {b['id']} was cancelled; handle refund manually.")
-        changes = (
-            {"payment_status": "paid", "status": "confirmed"} if approve
-            else {"payment_status": "unpaid"}
-        )
-        changes["updated_at"] = ctx.stamp()
-        row = ctx.store.update("bookings", "id", b["id"], changes)
-    ctx.audit(p, "payment.verify" if approve else "payment.reject", b["id"], note)
+        if approve:
+            row = _move(ctx, p, b, "payment.verify", note)
+        else:  # a fresh hold, or the next tick would cancel it before the customer can reply
+            row = _move(ctx, p, b, "payment.reject", note, hold_until=_new_hold(ctx), reminders_sent="")
     if approve:
-        ctx.notify(b["customer_user_id"], f"Payment received — confirmed: {_label(ctx, b)}")
+        ctx.notify(b["customer_user_id"], f"Payment received — confirmed: {label(ctx, b)}")
     else:
         ctx.notify(
             b["customer_user_id"],
-            f"We couldn't find your payment for {_label(ctx, b)}"
-            + (f" ({note})" if note else "") + ". Please check and send the reference again.",
+            f"We couldn't find your payment for {label(ctx, b)}"
+            + (f" ({note})" if note else "")
+            + f". Please send the reference again within {ctx.settings()['hold_minutes']} minutes.",
         )
     return _view(ctx, p, row, r)
+
+
+def _new_hold(ctx: Ctx) -> str:
+    return fmt_dt(ctx.now() + timedelta(minutes=int(ctx.settings()["hold_minutes"])), ctx.tz)
+
+
+def hold_ends(ctx: Ctx, b: dict) -> datetime:
+    if b.get("hold_until"):
+        return parse_dt(b["hold_until"], ctx.tz)
+    # Rows (or sheets) from before the hold_until column.
+    return parse_dt(b["created_at"], ctx.tz) + timedelta(minutes=int(ctx.settings()["hold_minutes"]))
+
+
+def expire_hold(ctx: Ctx, booking_id: str) -> bool:
+    """Release an unpaid slot. Re-reads under the lock: the customer may have paid a second ago."""
+    with write_lock:
+        b = _get(ctx, booking_id)
+        if (b["status"], b["payment_status"]) != ("pending_payment", "unpaid") or ctx.now() <= hold_ends(ctx, b):
+            return False
+        _move(ctx, SYSTEM, b, "booking.expire", "unpaid hold expired")
+    ctx.notify(b["customer_user_id"], f"Slot released (no payment received): {label(ctx, b)}. You can book again anytime.")
+    return True
+
+
+def mark_reminded(ctx: Ctx, b: dict, tags: set[str]) -> None:
+    ctx.store.update("bookings", "id", b["id"], {"reminders_sent": ",".join(sorted(tags))})
 
 
 def day_summary(ctx: Ctx, p: Principal, date: str) -> dict:

@@ -18,13 +18,14 @@ def cmd_run(cfg: Config, _args) -> None:
 def cmd_chat(cfg: Config, args) -> None:
     """Talk to the agent in the terminal as a demo user. No Telegram, no Sheet needed."""
     from .agent.agent import Agent
+    from .agent.tools import press_button
     from .context import Ctx
     from .demo import demo_store
     from .services import reminders, users
 
     store = demo_store() if args.demo else cfg.make_store()
     agent = Agent(cfg.make_provider())
-    print(f"Chatting as '{args.as_user}'. Commands: /as <admin|amy|cust|cust2>, /tick, /quit")
+    print(f"Chatting as '{args.as_user}'. Commands: /as <admin|amy|cust|cust2>, /press <button>, /tick, /quit")
     who = args.as_user
     while True:
         try:
@@ -41,11 +42,13 @@ def cmd_chat(cfg: Config, args) -> None:
         ctx = Ctx(store)
         if text == "/tick":
             print(f"tick: {reminders.tick(ctx)} action(s)")
+        elif text.startswith("/press "):
+            print(press_button(ctx, users.identify(ctx, "console", who, who), text[7:].strip()))
         else:
             p = users.identify(ctx, "console", who, who)
             print(agent.reply(ctx, p, text))
         for n in ctx.outbox:
-            print(f"  📨 to {n.user_id}: {n.text}" + (f"  {[a[0] for a in n.actions]}" if n.actions else ""))
+            print(f"  📨 to {n.user_id}: {n.text}" + "".join(f"\n     {name}: /press {data}" for name, data in n.actions))
 
 
 def cmd_init_sheet(cfg: Config, args) -> None:
@@ -59,6 +62,8 @@ def cmd_init_sheet(cfg: Config, args) -> None:
     existing = {ws.title: ws for ws in sh.worksheets()}
     for table, header in TABLES.items():
         ws = existing.get(table) or sh.add_worksheet(title=table, rows=200, cols=len(header))
+        if ws.col_count < len(header):  # a newer bookbot added columns
+            ws.resize(cols=len(header))
         if ws.row_values(1) != header:
             ws.update(range_name="A1", values=[header], value_input_option="RAW")
         if args.demo and table in DEMO_DATA and len(ws.get_all_values()) <= 1:
@@ -74,6 +79,8 @@ def cmd_setup(_cfg: Config, _args) -> None:
         a = input(f"{q}" + (f" [{default}]" if default else "") + ": ").strip()
         return a or default
 
+    if Path(".env").exists() and ask(".env already exists. Overwrite it? (y/n)", "n").lower() != "y":
+        return
     print("bookbot setup — press Enter to accept defaults.\n")
     env = {
         "TELEGRAM_BOT_TOKEN": ask("Telegram bot token (from @BotFather)"),
@@ -93,6 +100,7 @@ def cmd_setup(_cfg: Config, _args) -> None:
         env["LLM_EFFORT"] = ask("Effort (low/medium/high)", "low")
         print("  Credentials: run `ant auth login`, or set ANTHROPIC_API_KEY in your environment.")
     Path(".env").write_text("".join(f"{k}={v}\n" for k, v in env.items() if v), encoding="utf-8")
+    Path(".env").chmod(0o600)  # it holds the bot token
     print("\nWrote .env. Next: python -m bookbot init-sheet --demo  then  python -m bookbot run")
 
 

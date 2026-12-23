@@ -71,20 +71,22 @@ def windows_for(ctx: Ctx, resource: dict, day: date) -> list[Interval]:
     return sorted(windows)
 
 
-def _bookings_on(ctx: Ctx, resource_id: str, exclude_id: str = "") -> list[Interval]:
+def _bookings_on(ctx: Ctx, resource_id: str, exclude_id: str = "", fresh: bool = False) -> list[Interval]:
     tz = ctx.tz
     return [
         (parse_dt(b["start"], tz), parse_dt(b["end"], tz))
-        for b in ctx.store.all("bookings")
+        for b in ctx.store.all("bookings", fresh)
         if b["resource_id"] == resource_id and b["status"] in ACTIVE_STATUSES and b["id"] != exclude_id
     ]
 
 
-def free_slots(ctx: Ctx, resource: dict, day: date, exclude_booking_id: str = "") -> list[datetime]:
+def free_slots(
+    ctx: Ctx, resource: dict, day: date, exclude_booking_id: str = "", fresh: bool = False,
+) -> list[datetime]:
     dur = timedelta(minutes=int(resource["slot_minutes"] or 60))
     buf = timedelta(minutes=int(resource["buffer_minutes"] or 0))
     cap = int(resource["capacity"] or 1)
-    taken = _bookings_on(ctx, resource["id"], exclude_booking_id)
+    taken = _bookings_on(ctx, resource["id"], exclude_booking_id, fresh)
     now = ctx.now()
     out = []
     for ws, we in windows_for(ctx, resource, day):
@@ -94,12 +96,12 @@ def free_slots(ctx: Ctx, resource: dict, day: date, exclude_booking_id: str = ""
             clashes = sum(1 for bs, be in taken if t < be + buf and bs < t + dur + buf)
             if t > now and clashes < cap:
                 out.append(t)
-            t += dur
-    return out
+            t += dur + buf  # the grid includes the gap, or a 10-min buffer would waste a whole slot
+    return sorted(set(out))
 
 
 def check_slot(ctx: Ctx, resource: dict, start: datetime, exclude_booking_id: str = "") -> None:
-    if start not in free_slots(ctx, resource, start.astimezone(ctx.tz).date(), exclude_booking_id):
+    if start not in free_slots(ctx, resource, start.astimezone(ctx.tz).date(), exclude_booking_id, fresh=True):
         raise BookbotError(
             f"{fmt_dt(start, ctx.tz)} is not available for {resource['name']}. Ask for free slots first."
         )

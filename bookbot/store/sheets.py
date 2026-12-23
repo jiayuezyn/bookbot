@@ -46,9 +46,9 @@ class SheetsStore:
         self._cache[table] = (time.monotonic(), header, rows)
         return header, rows
 
-    def all(self, table: str) -> list[dict]:
+    def all(self, table: str, fresh: bool = False) -> list[dict]:
         with self._lock:
-            return [dict(r) for r in self._load(table)[1]]
+            return [dict(r) for r in self._load(table, fresh)[1]]
 
     def insert(self, table: str, row: dict) -> dict:
         with self._lock:
@@ -64,12 +64,13 @@ class SheetsStore:
             header, rows = self._load(table, fresh=True)  # admin may have edited the sheet
             for i, r in enumerate(rows):
                 if r.get(key_col) == key:
-                    r.update({k: "" if v is None else str(v) for k, v in changes.items()})
+                    # Copy, so a failed API call never leaves unsaved values in the cache.
+                    r = {**r, **{k: "" if v is None else str(v) for k, v in changes.items()}}
                     self._sheet(table).update(
                         range_name=f"A{i + 2}",
                         values=[[r.get(c, "") for c in header]],
                         value_input_option="RAW",
                     )
                     self._cache.pop(table, None)
-                    return dict(r)
+                    return r
             return None

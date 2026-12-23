@@ -16,7 +16,8 @@ def parse_date(value: str) -> date:
 
 
 def parse_hm(value: str) -> time:
-    return time.fromisoformat(value.strip())
+    hour, sep, rest = value.strip().partition(":")  # owners type "9:00" in the sheet
+    return time.fromisoformat(hour.zfill(2) + sep + rest)
 
 
 def at(day: date, hm: time, tz: tzinfo) -> datetime:

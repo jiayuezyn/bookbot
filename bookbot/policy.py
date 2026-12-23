@@ -18,6 +18,7 @@ class Principal:
     user_id: str
     role: str
     name: str = ""
+    via: str = ""  # "agent" when the LLM made the call; permissions stay the user's own
 
 
 SYSTEM = Principal(user_id="system", role="admin", name="system")

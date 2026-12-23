@@ -1,0 +1,34 @@
+from typing import Optional, Protocol
+
+# Tab name -> header row. The sheet is the schema; scripts/init_sheet.py creates it.
+TABLES: dict[str, list[str]] = {
+    "settings": ["key", "value"],
+    "users": ["id", "channel", "channel_user_id", "name", "phone", "role", "created_at"],
+    "resources": [
+        "id", "name", "kind", "owner_user_id", "capacity", "slot_minutes",
+        "buffer_minutes", "price", "deposit", "form_id", "active",
+    ],
+    "hours": ["resource_id", "weekday", "start", "end"],
+    "overrides": ["id", "resource_id", "date", "start", "end", "kind", "reason", "created_by"],
+    "bookings": [
+        "id", "resource_id", "customer_user_id", "start", "end", "status", "price",
+        "discount", "amount_due", "voucher_code", "payment_status", "payment_ref",
+        "form_answers", "reminders_sent", "created_by", "created_at", "updated_at",
+    ],
+    "vouchers": [
+        "code", "kind", "value", "max_uses", "used", "valid_from", "valid_to",
+        "resource_ids", "user_id", "active",
+    ],
+    "forms": ["form_id", "field", "label", "type", "required", "options"],
+    "audit": ["at", "actor_user_id", "role", "action", "target", "detail"],
+}
+
+
+class Store(Protocol):
+    """Rows are dicts of strings, exactly as they sit in the sheet."""
+
+    def all(self, table: str) -> list[dict]: ...
+
+    def insert(self, table: str, row: dict) -> dict: ...
+
+    def update(self, table: str, key_col: str, key: str, changes: dict) -> Optional[dict]: ...

@@ -37,6 +37,8 @@
   .roles{width:100%;border-collapse:collapse;margin-top:22px} .roles th,.roles td{border:1px solid var(--line);padding:13px 16px;vertical-align:top;text-align:left} .roles thead th{background:var(--head)} .roles tbody th{white-space:nowrap}
   .scroll{overflow-x:auto} .say{font-style:normal;background:var(--bubble);border-radius:10px;padding:2px 9px;display:inline-block;margin:0 0 5px}
   .band{background:var(--green);color:#fff;padding:78px 0;margin-bottom:92px} .band p{color:#dcefe5} .card{background:#fff;color:var(--ink);border-radius:14px;padding:20px 22px;font-size:16px} .card ul{margin:6px 0 4px;padding-left:20px}
+  .load{min-width:0!important;margin-top:4px} .load td{vertical-align:middle} .load td:nth-child(2){width:45%} .load caption{border:0;padding:0 0 10px} .bar{height:12px;border-radius:6px;background:var(--head)} .bar i{display:block;height:100%;border-radius:6px;background:#c2410c} .bar .q{background:var(--green)}
+  .note{border:1px solid var(--line);border-radius:10px;padding:13px 16px;margin-top:12px;font-size:16px}
   dl{margin:0;display:grid;grid-template-columns:repeat(2,1fr);gap:26px 56px} dt{font-weight:680} dd{margin:2px 0 0;color:var(--soft)}
   pre{background:var(--ink);color:#e6f2ec;border-radius:12px;padding:18px 20px;overflow:auto;font:14.5px/1.75 var(--mono);margin:0} pre i{color:#93b5a4;font-style:normal}
   .needs{margin:0;padding-left:22px} .needs li{margin-bottom:9px}
@@ -87,6 +89,18 @@
 </div></div>
 
 <div class="w">
+  <section class="two" id="smart">
+    <div><h2>It notices what you would miss</h2>
+      <p>Ask who is overloaded, and bookbot compares booked hours with open hours. If one person is full while another is quiet, it suggests which bookings to move. You approve each one.</p>
+      <p>Customers who don't mind who they see are offered the quieter person first.</p>
+      <p>It also tells you when something looks wrong: a payment reference used twice, a double booking, a customer who keeps missing appointments. These are plain rules, so it can always say why.</p></div>
+    <div><table class="roles load"><caption>Tomorrow, as the demo shows it</caption><tbody>
+      <tr><th scope="row">Amy</th><td><div class="bar"><i style="width:89%"></i></div></td><td>89%, overloaded</td></tr>
+      <tr><th scope="row">Ben</th><td><div class="bar"><i class="q" style="width:11%"></i></div></td><td>11%, quiet</td></tr></tbody></table>
+      <div class="note"><strong>Suggested:</strong> move Amy's 10:00, 1:00 and 2:00 to Ben.</div>
+      <div class="note"><strong>Worth a look:</strong> payment reference DN551203 is on 2 payments. It may be one transfer for all of them, or a reused receipt.</div></div>
+  </section>
+
   <section>
     <h2>The dull parts, handled</h2>
     <dl>
@@ -94,8 +108,10 @@
       <div><dt>Leave and public holidays</dt><dd>Block a day by chat. bookbot tells you which bookings clash.</dd></div>
       <div><dt>Deposits</dt><dd>Unpaid slots get a reminder, then open up again by themselves.</dd></div>
       <div><dt>Fewer no-shows</dt><dd>Customers get a reminder 24 hours and 2 hours before. You can change the times.</dd></div>
-      <div><dt>Vouchers and packages</dt><dd>Percent off, fixed amount off, or a prepaid pass such as 10 sessions.</dd></div>
+      <div><dt>Packages and vouchers</dt><dd>Sell 5 haircuts at one price. bookbot counts the sessions left. Percent and fixed discounts work too.</dd></div>
+      <div><dt>Your hours, your slots</dt><dd>Set weekly hours, lunch breaks, session length and gaps by chat.</dd></div>
       <div><dt>Questions before booking</dt><dd>Ask for hair length, a student's level or anything else you need to know.</dd></div>
+      <div><dt>A morning summary</dt><dd>Today's bookings, who hasn't paid and anything that needs a look.</dd></div>
     </dl>
   </section>
 

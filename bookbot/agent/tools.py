@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from ..context import Ctx
 from ..policy import BookbotError, Principal
-from ..services import availability, bookings, forms, overrides, pricing, users
+from ..services import availability, bookings, forms, insights, overrides, packages, pricing, settings, users
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +38,8 @@ class Tool:
 S = {"type": "string"}
 DATE = {"type": "string", "description": "YYYY-MM-DD"}
 DT = {"type": "string", "description": "Local start time, YYYY-MM-DDTHH:MM"}
+PID = {"type": "string", "description": "Purchase id (S-...) from buy_package or list_purchases"}
+INT = {"type": "integer"}
 BID = {"type": "string", "description": "Booking id exactly as returned by create_booking/list_bookings"}
 
 TOOLS = [
@@ -101,6 +103,48 @@ TOOLS = [
           "resource_ids": {"type": "string", "description": "comma-separated; blank = all"},
           "user_id": {"type": "string", "description": "restrict to one user; blank = anyone"}},
          ("code", "kind", "value"), confirm=ADMIN),
+    Tool("suggest_slots",
+         "Best times to offer, smartest first: soonest, least busy person, no awkward gaps. "
+         "service = a group (any suitable person) or one resource.", ALL, insights.suggest_slots,
+         {"service": S, "date": DATE, "days": {"type": "integer", "minimum": 1, "maximum": 14},
+          "part_of_day": {"type": "string", "enum": ["morning", "afternoon", "evening"]}}, ("service",)),
+    Tool("workload", "How busy each person/room is, not the list of bookings (percent of open hours), who is overloaded or quiet, and "
+         "for admins, bookings that could move to balance it.", OPS, insights.workload, {"date_from": DATE, "days": INT}),
+    Tool("reassign_booking", "Give a booking to someone else in the same group, same time.", ADMIN,
+         bookings.reassign_booking, {"booking_id": BID, "resource_id": S}, ("booking_id", "resource_id"), confirm=ADMIN),
+    Tool("alerts", "Things that look wrong: reused payment references, late verifications, overbooking, repeat "
+         "no-shows, slots held without paying, unusual booking numbers.", ADMIN, insights.alerts, {}),
+    Tool("get_hours", "Weekly opening hours, session length and gap for a resource.", ALL, overrides.get_hours,
+         {"resource_id": S}, ("resource_id",)),
+    Tool("set_hours", "Change the normal weekly hours for some days (use add_override for one date).", ADMIN,
+         overrides.set_hours,
+         {"resource_id": S, "weekdays": {"type": "string", "description": "e.g. mon-fri or sat,sun"},
+          "windows": {"type": "string", "description": "e.g. 10:00-13:00,14:00-19:00; leave out = closed"}},
+         ("resource_id", "weekdays"), confirm=ADMIN),
+    Tool("set_slot_rules", "Change session length, gap between sessions, or how many run at once.", ADMIN,
+         overrides.set_slot_rules,
+         {"resource_id": S, "slot_minutes": INT, "buffer_minutes": INT, "capacity": INT}, ("resource_id",), confirm=ADMIN),
+    Tool("get_settings", "Current business settings.", ADMIN, settings.get_settings, {}),
+    Tool("update_setting", "Change one business setting.", ADMIN, settings.update_setting,
+         {"key": {"type": "string", "enum": [*settings.NUMBERS, "reminder_hours"]}, "value": S}, ("key", "value"),
+         confirm=ADMIN),
+    Tool("list_packages", "Packages on sale (sessions in bulk).", ALL, packages.list_packages, {}),
+    Tool("buy_package", "Buy a package. Confirm with the user first. Admin must pass customer_user_id.",
+         ("customer", "admin"), packages.buy_package, {"package_id": S, "customer_user_id": S}, ("package_id",)),
+    Tool("claim_package_payment", "Customer reports they paid for a package (not a booking).", ("customer",),
+         packages.claim_package_payment, {"purchase_id": PID, "reference": S}, ("purchase_id",)),
+    Tool("verify_package_payment", "Approve or reject payment for a package. Approving issues the pass.", ADMIN,
+         packages.verify_package_payment, {"purchase_id": PID, "approve": {"type": "boolean"}},
+         ("purchase_id", "approve"), confirm=ADMIN),
+    Tool("list_purchases", "Package purchases and their payment status.", ("customer", "admin"), packages.list_purchases,
+         {"payment_status": {"type": "string", "enum": ["unpaid", "claimed", "paid"]}}),
+    Tool("my_passes", "The current user's prepaid passes and sessions left.", ALL, packages.my_passes, {}),
+    Tool("create_package", "Create a package to sell, e.g. 10 haircuts for 400.", ADMIN, packages.create_package,
+         {"name": S, "sessions": INT, "price": S, "resource_ids": {"type": "string", "description": "comma-separated; blank = all"},
+          "valid_days": {"type": "integer", "description": "days from payment; 0 = no expiry"}},
+         ("name", "sessions", "price"), confirm=ADMIN),
+    Tool("retire_package", "Stop selling a package. Sold passes keep working.", ADMIN, packages.retire_package,
+         {"package_id": S}, ("package_id",), confirm=ADMIN),
     Tool("list_vouchers", "All vouchers and their usage.", ADMIN, pricing.list_vouchers, {}),
     Tool("list_users", "Find users by role or name/phone.", ADMIN, users.list_users,
          {"role": {"type": "string", "enum": ["customer", "staff", "admin"]}, "search": S}),
@@ -146,6 +190,10 @@ def _describe(ctx: Ctx, tool: Tool, args: dict) -> str:
     for k, v in args.items():
         if k == "booking_id":
             v = bookings.summary(ctx, v)
+        elif k == "purchase_id":
+            v = packages.summary(ctx, v)
+        elif k == "resource_id":
+            v = availability.get_resource(ctx, v)["name"]
         elif k == "user_id":
             v = f"{users.name_of(ctx, v)} ({v})"
         lines.append(f"• {k.replace('_', ' ')}: {v}")
@@ -196,9 +244,9 @@ def press_button(ctx: Ctx, p: Principal, data: str) -> str:
     """A person pressed a Notification button, on any channel. Returns the text to show."""
     kind, verdict, ref = (data.split(":") + ["", "", ""])[:3]
     ok = verdict == "ok"
-    if kind == "pay":
+    if kind in ("pay", "pkg"):
         try:
-            bookings.verify_payment(ctx, p, ref, ok)
+            (bookings.verify_payment if kind == "pay" else packages.verify_package_payment)(ctx, p, ref, ok)
         except BookbotError as e:
             return f"⚠️ {e}"
         return "✅ verified" if ok else "❌ rejected"

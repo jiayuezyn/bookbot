@@ -23,7 +23,9 @@ def clock():
 
 @pytest.fixture
 def ctx(clock):
-    return Ctx(demo_store(), clock=clock)
+    ctx = Ctx(demo_store(), clock=clock)
+    ctx.save_setting("digest_hour", "off")  # the morning summary has its own test
+    return ctx
 
 
 ADMIN = Principal("U-ADMIN", "admin", "Owner")

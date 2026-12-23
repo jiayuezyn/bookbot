@@ -159,5 +159,5 @@ def test_resource_lookup_by_name_and_helpful_error(ctx):
     assert availability.get_resource(ctx, "Haircut with Amy")["id"] == "R-AMY"
     with pytest.raises(BookbotError, match=r"R-ROOM \(Meeting Room\)"):
         availability.get_resource(ctx, "R-ROOM-001")
-    res = overrides.add_override(ctx, AMY, "haircut", MON, "closed", "14:00", "19:00")
+    res = overrides.add_override(ctx, AMY, "amy", MON, "closed", "14:00", "19:00")
     assert res["override"]["resource_id"] == "R-AMY"

@@ -8,7 +8,7 @@ from typing import Optional
 from ..context import Ctx, write_lock
 from ..policy import SYSTEM, BookbotError, Forbidden, Principal, can_manage, require, require_manage
 from ..timeutil import fmt_dt, parse_date, parse_dt
-from . import forms, pricing
+from . import forms, insights, pricing
 from .availability import ACTIVE_STATUSES, check_slot, end_for, get_resource, parse_start, resource_or_none
 
 FINAL_STATUSES = ("completed", "no_show")
@@ -20,6 +20,7 @@ MOVES: dict[str, tuple[tuple, Optional[tuple], dict]] = {
     "booking.cancel": (ACTIVE_STATUSES, None, {"status": "cancelled"}),
     "booking.expire": (_PENDING, ("unpaid",), {"status": "cancelled"}),
     "booking.reschedule": (ACTIVE_STATUSES, None, {}),
+    "booking.reassign": (ACTIVE_STATUSES, None, {}),
     "booking.completed": (("confirmed",), None, {"status": "completed"}),
     "booking.no_show": (("confirmed",), None, {"status": "no_show"}),
     "payment.claim": (_PENDING, ("unpaid", "claimed"), {"payment_status": "claimed"}),
@@ -215,6 +216,28 @@ def reschedule_booking(ctx: Ctx, p: Principal, booking_id: str, new_start: str) 
     return _view(ctx, p, row, r)
 
 
+def reassign_booking(ctx: Ctx, p: Principal, booking_id: str, resource_id: str) -> dict:
+    """Same time and price, someone else in the same group."""
+    require(p, "admin")
+    with write_lock:
+        b, old = _get_for(ctx, p, booking_id)
+        _check_move(b, "booking.reassign")
+        new, begin = get_resource(ctx, resource_id), parse_dt(b["start"], ctx.tz)
+        if new["id"] == b["resource_id"]:
+            raise BookbotError(f"{b['id']} is already with {new['name']}.")
+        if not new.get("group") or new["group"] != old.get("group"):
+            raise BookbotError(f"{new['name']} isn't in the same group, so it can't take over this booking.")
+        if end_for(new, begin) != parse_dt(b["end"], ctx.tz):
+            raise BookbotError(f"{new['name']} has a different session length.")
+        check_slot(ctx, new, begin)
+        row = _move(ctx, p, b, "booking.reassign", f"{b['resource_id']} -> {new['id']}", resource_id=new["id"])
+    ctx.notify(b["customer_user_id"], f"Small change: your booking is now {label(ctx, row)}. Same time, same price. "
+               "Reply here if that doesn't suit you.")
+    for owner in {old.get("owner_user_id"), new["owner_user_id"]} - {"", None, p.user_id}:
+        ctx.notify(owner, f"Moved from {old['name']} to {label(ctx, row)}")
+    return _view(ctx, p, row, new)
+
+
 def set_booking_status(ctx: Ctx, p: Principal, booking_id: str, status: str) -> dict:
     require(p, "staff", "admin")
     if status not in FINAL_STATUSES:
@@ -235,7 +258,7 @@ def claim_payment(ctx: Ctx, p: Principal, booking_id: str, reference: str = "") 
         row = _move(ctx, p, b, "payment.claim", reference, payment_ref=reference)
     ctx.notify_admins(
         f"Payment claimed by {p.name or p.user_id}: {label(ctx, b)} · "
-        f"{ctx.settings()['currency']} {b['amount_due']} · ref: {reference or '-'}",
+        f"{ctx.settings()['currency']} {b['amount_due']} · ref: {reference or '-'}" + insights.reused_reference(ctx, reference, b["id"]),
         actions=verify_buttons(b["id"]),
     )
     view = _view(ctx, p, row, r)

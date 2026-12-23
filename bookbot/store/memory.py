@@ -34,3 +34,8 @@ class MemoryStore:
                     r.update({k: "" if v is None else str(v) for k, v in changes.items()})
                     return dict(r)
             return None
+
+    def replace(self, table: str, key_col: str, key: str, rows: list[dict]) -> None:
+        with self._lock:
+            kept = [r for r in self._rows[table] if r[key_col] != key]
+            self._rows[table] = kept + [self._norm(table, r) for r in rows]

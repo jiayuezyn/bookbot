@@ -4,15 +4,16 @@ import logging
 from datetime import timedelta
 
 from ..context import Ctx
+from ..policy import SYSTEM
 from ..timeutil import parse_dt
-from . import bookings
+from . import bookings, insights
 
 log = logging.getLogger(__name__)
 
 
 def tick(ctx: Ctx) -> int:
     """Send due reminders and release expired holds. Returns actions taken."""
-    actions = 0
+    actions = _morning_brief(ctx)
     for b in ctx.store.all("bookings"):
         if b["status"] not in bookings.ACTIVE_STATUSES:
             continue
@@ -21,6 +22,24 @@ def tick(ctx: Ctx) -> int:
         except Exception:  # one badly edited row must not stop everyone else's reminders
             log.exception("reminders for booking %s failed", b["id"])
     return actions
+
+
+def _morning_brief(ctx: Ctx) -> int:
+    s, now = ctx.settings(), ctx.now()
+    today = now.date().isoformat()
+    try:
+        hour = s["digest_hour"].strip().lower()
+        # Up to 4 hours late if the bot was down; after that it isn't a morning message.
+        if hour == "off" or not int(hour) <= now.hour < int(hour) + 4 or s.get("_last_digest") == today:
+            return 0
+        ctx.save_setting("_last_digest", today)  # first, so a failure can't repeat it every minute
+        text = insights.daily_brief(ctx, SYSTEM)
+    except Exception:
+        log.exception("morning summary failed")
+        return 0
+    if text:
+        ctx.notify_admins(text)
+    return int(bool(text))
 
 
 def _tick_one(ctx: Ctx, b: dict) -> int:

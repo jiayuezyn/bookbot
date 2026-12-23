@@ -91,7 +91,7 @@ pay_reminder_minutes (15, must be under hold_minutes)`
 **users** — `id, channel, channel_user_id, name, phone, role, created_at`
 
 **resources** — `id, name, kind (person|room|machine|service), owner_user_id, capacity,
-slot_minutes, buffer_minutes, price, deposit, form_id, active`
+slot_minutes, buffer_minutes, price, deposit, form_id, active, group`
 - `person`: a staff member's time (owner_user_id = that staff)
 - `room|machine`: capacity ≥ 1 (e.g. 3 identical washers → capacity 3)
 
@@ -118,6 +118,12 @@ reminders_sent, created_by, created_at, updated_at, hold_until`
 valid_to, resource_ids (comma, blank=all), user_id (blank=anyone), active`
 - `percent` 10 → 10% off; `fixed` 20 → RM20 off; `pass` → prepaid package
   (e.g. 10-session pass: max_uses 10, makes booking free).
+
+**packages** — `id, name, resource_ids, sessions, price, valid_days, active`
+**purchases** — `id, package_id, user_id, name, sessions, price, valid_days, resource_ids, payment_status,
+payment_ref, voucher_code, created_at, updated_at`
+- Terms are copied at purchase, so editing a package never changes what someone already bought.
+- Verified purchase → a `pass` voucher `PASS-<purchase id>` for that customer.
 
 **forms** — `form_id, field, label, type (text|number|choice|bool|date), required, options`
 Resource with `form_id` → agent asks these questions before booking; answers validated
@@ -176,7 +182,10 @@ bookbot/
       bookings.py        create/list/cancel/reschedule/status, payment claim/verify, day summary
       overrides.py       leave, holidays, special hours (+ clash report)
       users.py           identify on first contact, profile, roles
-      reminders.py       the 1-minute tick
+      reminders.py       the 1-minute tick + morning summary
+      packages.py        sell sessions in bulk → pass voucher
+      insights.py        slot suggestions, workload, balancing, alerts (read-only)
+      settings.py        settings the owner may change by chat
     agent/
       tools.py           tool specs, role filter, safe dispatch
       providers.py       AnthropicProvider, OpenAICompatProvider (local models)

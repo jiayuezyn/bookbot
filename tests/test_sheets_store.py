@@ -2,6 +2,7 @@
 
 import threading
 
+import gspread
 import pytest
 
 from bookbot.store.sheets import SheetsStore
@@ -52,3 +53,22 @@ def test_failed_write_does_not_look_saved(sheet):
     with pytest.raises(ConnectionError):
         store.update("bookings", "id", "B-1", {"status": "cancelled"})
     assert store.all("bookings")[0]["status"] == "confirmed"
+
+
+def test_replace_only_touches_matching_rows(sheet):
+    store, ws = sheet
+    ws.values += [["cancelled", "B-2"], ["confirmed", "B-1"]]
+    ws.append_rows = lambda rows, **_: ws.values.extend(rows)
+    ws.delete_rows = lambda i: ws.values.pop(i - 1)
+    store.replace("bookings", "id", "B-1", [{"id": "B-1", "status": "new"}])
+    assert ws.values == [["status", "id"], ["cancelled", "B-2"], ["new", "B-1"]]
+
+
+def test_a_tab_the_sheet_does_not_have_yet_reads_as_empty(sheet):
+    store, _ = sheet
+
+    class OldSheet:
+        def worksheet(self, name):
+            raise gspread.WorksheetNotFound(name)
+    store._sh = OldSheet()
+    assert store.all("purchases") == []

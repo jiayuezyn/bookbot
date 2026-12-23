@@ -37,7 +37,10 @@ class SheetsStore:
         hit = self._cache.get(table)
         if hit and not fresh and time.monotonic() - hit[0] < self._ttl:
             return hit[1], hit[2]
-        values = self._sheet(table).get_all_values()
+        try:
+            values = self._sheet(table).get_all_values()
+        except gspread.WorksheetNotFound:  # sheet made by an older bookbot: init-sheet adds the tab
+            return list(TABLES[table]), []
         header = values[0] if values else list(TABLES[table])
         rows = [
             {c: (v[i] if i < len(v) else "") for i, c in enumerate(header)}
@@ -74,3 +77,17 @@ class SheetsStore:
                     self._cache.pop(table, None)
                     return r
             return None
+
+    def replace(self, table: str, key_col: str, key: str, rows: list[dict]) -> None:
+        with self._lock:
+            header, old = self._load(table, fresh=True)
+            ws = self._sheet(table)
+            try:
+                # Add before deleting: if the second step fails there are extra rows, never missing ones.
+                if rows:
+                    ws.append_rows([["" if r.get(c) is None else str(r.get(c)) for c in header] for r in rows],
+                                   value_input_option="RAW")
+                for i in reversed([i for i, r in enumerate(old) if r.get(key_col) == key]):
+                    ws.delete_rows(i + 2)
+            finally:
+                self._cache.pop(table, None)

@@ -5,7 +5,7 @@ import threading
 from datetime import timedelta
 
 from ..context import Ctx
-from ..policy import Principal
+from ..policy import Principal, owns
 from ..services.availability import list_resources
 from .tools import run_tool, tools_for
 
@@ -26,6 +26,9 @@ Rules:
 - Before create_booking, cancel_booking or reschedule_booking, state the details and get a clear yes.
 - If a resource has a form (get_form), collect every required answer before booking.
 - Always quote the price (quote) before booking when there is a voucher or the user asks.
+- If the user is open about who or when, use suggest_slots and offer the first two or three. Use find_slots for a full list.
+- If the customer has a pass for the service (my_passes), offer to use it: pass its code as voucher_code.
+- Workload, moves and alerts come only from workload and alerts. Report their reasons; never accuse a customer.
 - Times are local business time. Pass start times as YYYY-MM-DDTHH:MM.
 - When a customer says they paid, call claim_payment with any reference they give.
 - If a tool returns awaiting_confirmation, nothing has changed yet: tell the user to press Confirm, and don't call it again.
@@ -42,7 +45,7 @@ def _note(call, result) -> str:
         return f"{call.name}({args}) failed"
     if "awaiting_confirmation" in content:
         return f"{call.name}({args}) sent to the user to confirm, not done yet"
-    ids = sorted(set(re.findall(r"\b[BOU]-[0-9A-F]{6}\b", content)))[:5]
+    ids = sorted(set(re.findall(r"\b[BOPSU]-[0-9A-F]{6}\b", content)))[:5]
     return f"{call.name}({args}) ok" + (f" -> {', '.join(ids)}" if ids else "")
 
 
@@ -54,8 +57,9 @@ class Agent:
 
     def _dynamic(self, ctx: Ctx, p: Principal) -> str:
         s = ctx.settings()
+        mine = {r["id"] for r in ctx.store.all("resources") if owns(p, r)}
         resources = "\n".join(
-            f"- {r['id']}: {r['name']}" + (" (has a form)" if r["form_id"] else "") for r in list_resources(ctx, p)
+            f"- {r['id']}: {r['name']}" + (" (this user's own: 'my schedule', 'my leave')" if r["id"] in mine else "") + (f" (group: {r['group']})" if r["group"] else "") + (" (has a form)" if r["form_id"] else "") for r in list_resources(ctx, p)
         )
         return (
             f"Business: {s['business_name']}. Currency: {s['currency']}.\n"

@@ -7,6 +7,7 @@ TABLES: dict[str, list[str]] = {
     "resources": [
         "id", "name", "kind", "owner_user_id", "capacity", "slot_minutes",
         "buffer_minutes", "price", "deposit", "form_id", "active",
+        "group",
     ],
     "hours": ["resource_id", "weekday", "start", "end"],
     "overrides": ["id", "resource_id", "date", "start", "end", "kind", "reason", "created_by"],
@@ -19,6 +20,11 @@ TABLES: dict[str, list[str]] = {
     "vouchers": [
         "code", "kind", "value", "max_uses", "used", "valid_from", "valid_to",
         "resource_ids", "user_id", "active",
+    ],
+    "packages": ["id", "name", "resource_ids", "sessions", "price", "valid_days", "active"],
+    "purchases": [
+        "id", "package_id", "user_id", "name", "sessions", "price", "valid_days", "resource_ids",
+        "payment_status", "payment_ref", "voucher_code", "created_at", "updated_at",
     ],
     "forms": ["form_id", "field", "label", "type", "required", "options"],
     "audit": ["at", "actor_user_id", "role", "action", "target", "detail", "via"],
@@ -35,3 +41,7 @@ class Store(Protocol):
     def insert(self, table: str, row: dict) -> dict: ...
 
     def update(self, table: str, key_col: str, key: str, changes: dict) -> Optional[dict]: ...
+
+    def replace(self, table: str, key_col: str, key: str, rows: list[dict]) -> None:
+        """Swap every row where key_col == key for `rows`."""
+        ...

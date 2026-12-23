@@ -10,7 +10,14 @@ role allows.
 
 - Book people's time, rooms or machines (with capacity, e.g. 3 washers)
 - Weekly hours + overrides: leave, public holidays, maintenance, special opening hours
-- Vouchers: % off, fixed amount off, prepaid passes (10-session packages)
+- Vouchers: % off or fixed amount off
+- **Packages:** sell sessions in bulk (5 haircuts for RM220). Once the payment is verified, the customer gets
+  a pass that counts the sessions left
+- **Hours by chat:** weekly hours, breaks, session length, gaps, and the main business settings
+- **Smart scheduling:** suggests the soonest time with the least busy person, without leaving odd gaps
+- **Workload:** shows who is overloaded or quiet, and suggests same-time moves for the owner to approve
+- **Alerts and a morning summary:** reused payment references, overbooking, repeat no-shows, slots held
+  without paying, late verifications, unusual booking numbers
 - Dynamic pre-booking forms per service
 - Deposits, "I've paid" claims, admin ✅/❌ verify buttons, auto-release of unpaid holds
 - Reminders before bookings, payment nudges, audit log of every change
@@ -43,8 +50,9 @@ Python in the page, with buttons instead of typed messages.
 
 The booking rules are code, not prompt, so a weak model's wrong guess is refused instead of saved.
 It can still be clumsy to talk to. In our live test (`scripts/smoke_chat.py`, 10 messages, 4 outcome
-checks), llama3.1 8B passed 3 of 4 on one run and 2 of 4 on the next: it guessed a booking id, mixed up
-services, and sometimes booked without asking for a final yes. Use a stronger model for real customers.
+checks), llama3.1 8B is **not good enough for real customers**: in the last three runs it handled leave
+and vouchers but never finished the room booking, and made up booking ids (which were refused). Use a
+stronger model. Claude hasn't been put through this test yet.
 
 ## Real setup (Telegram + Google Sheet)
 
@@ -69,6 +77,16 @@ get the sheet**. Everyone else only ever talks to the bot, which enforces row-le
 - **staff:** bookings and schedule of the resources they own
 - **admin:** everything (payments, vouchers, roles, reports)
 
+### Workload and alerts
+
+These are plain rules in `services/insights.py`, not AI guesses, so each result comes with its reason.
+
+- To let people cover for each other, give them the same `group` in the `resources` tab (e.g. `Haircut`).
+- "Overloaded" means at least 85% of open hours are booked and "quiet" means 30% or less. Change
+  `busy_percent` and `quiet_percent` by chat or in the `settings` tab.
+- The morning summary goes to admins at 8:00. Set `digest_hour` to another hour, or `off`.
+- The booking-numbers alert starts after about five weeks of history.
+
 ### How the AI is kept safe
 
 The design follows [vertebra](https://github.com/jiayuezyn/vertebra), written natively in Python
@@ -85,7 +103,7 @@ The design follows [vertebra](https://github.com/jiayuezyn/vertebra), written na
   pressed Confirm) or blank (a button or the minute job).
 
 Upgrading an existing sheet: run `python -m bookbot init-sheet` once to add the new columns
-(`bookings.hold_until`, `audit.via`).
+(`bookings.hold_until`, `audit.via`, `resources.group`) and tabs (`packages`, `purchases`).
 
 ## WhatsApp
 

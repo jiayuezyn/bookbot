@@ -30,8 +30,11 @@ def _find_or_register(ctx: Ctx, channel: str, cid: str, name: str, admin_ids: It
     return user
 
 
+UNKNOWN = "unknown user"
+
+
 def name_of(ctx: Ctx, user_id: str) -> str:
-    return next((u["name"] for u in ctx.store.all("users") if u["id"] == user_id), "unknown user")
+    return next((u["name"] for u in ctx.store.all("users") if u["id"] == user_id), UNKNOWN)
 
 
 def my_profile(ctx: Ctx, p: Principal) -> dict:

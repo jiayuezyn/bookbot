@@ -1,9 +1,9 @@
-"""Schedule exceptions: leave, holidays, maintenance, special opening hours."""
+"""Weekly hours and slot rules, plus exceptions: leave, holidays, maintenance, special opening hours."""
 
-from ..context import Ctx
+from ..context import Ctx, write_lock
 from ..policy import BookbotError, Principal, require, require_manage
 from ..timeutil import at, parse_date, parse_dt, parse_hm
-from .availability import ACTIVE_STATUSES, get_resource
+from .availability import ACTIVE_STATUSES, get_resource, windows_for
 
 KINDS = ("closed", "open")
 
@@ -79,3 +79,81 @@ def list_overrides(ctx: Ctx, p: Principal, resource_id: str = "", date_from: str
             continue
         out.append(o)
     return sorted(out, key=lambda o: o["date"])
+
+
+# --- weekly pattern
+
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _weekdays(text: str) -> list[int]:
+    """"mon-fri,sun" -> [0, 1, 2, 3, 4, 6]"""
+    out = set()
+    for part in text.lower().split(","):
+        try:
+            first, _, last = part.strip().partition("-")
+            a = DAYS.index(first.strip()[:3])
+            b = DAYS.index(last.strip()[:3]) if last else a
+        except ValueError:
+            raise BookbotError(f"Unknown day '{part.strip()}'. Use mon, tue, wed... or a range like mon-fri.")
+        out |= {d % 7 for d in range(a, (b if b >= a else b + 7) + 1)}
+    return sorted(out)
+
+
+def get_hours(ctx: Ctx, p: Principal, resource_id: str) -> dict:
+    r = get_resource(ctx, resource_id)
+    rows = [h for h in ctx.store.all("hours") if h["resource_id"] == r["id"]]
+    return {
+        "resource": r["name"], "slot_minutes": r["slot_minutes"], "buffer_minutes": r["buffer_minutes"] or "0",
+        "hours": {name: [f"{h['start']}-{h['end']}" for h in rows if int(h["weekday"]) == d] or "closed"
+                  for d, name in enumerate(DAYS)},
+    }
+
+
+def set_hours(ctx: Ctx, p: Principal, resource_id: str, weekdays: str, windows: str = "") -> dict:
+    """Replace the weekly hours for some days. windows: "10:00-13:00,14:00-19:00", blank = closed."""
+    require(p, "admin")
+    r, days, times = get_resource(ctx, resource_id), _weekdays(weekdays), []
+    for part in filter(None, (w.strip() for w in windows.split(","))):
+        a, _, b = part.partition("-")
+        try:
+            times.append((parse_hm(a), parse_hm(b)))
+        except ValueError:
+            raise BookbotError(f"Bad time '{part}'. Use 10:00-19:00, or 10:00-13:00,14:00-19:00 for a break.")
+    times.sort()
+    if any(a >= b for a, b in times) or any(x[1] > y[0] for x, y in zip(times, times[1:])):
+        raise BookbotError("Each start must be before its end, and times must not overlap.")
+    with write_lock:
+        keep = [h for h in ctx.store.all("hours", fresh=True) if h["resource_id"] == r["id"] and int(h["weekday"]) not in days]
+        new = [{"resource_id": r["id"], "weekday": d, "start": f"{a:%H:%M}", "end": f"{b:%H:%M}"} for d in days for a, b in times]
+        ctx.store.replace("hours", "resource_id", r["id"], keep + new)
+    ctx.audit(p, "hours.set", r["id"], f"{weekdays}: {windows or 'closed'}")
+    return {**get_hours(ctx, p, r["id"]), "bookings_now_outside_hours": _outside(ctx, r)}
+
+
+def set_slot_rules(ctx: Ctx, p: Principal, resource_id: str, slot_minutes: int = 0, buffer_minutes: int = -1, capacity: int = 0) -> dict:
+    """Session length, gap between sessions, and how many can run at once. Existing bookings keep their times."""
+    require(p, "admin")
+    r, changes = get_resource(ctx, resource_id), {}
+    for key, value, unset, lo, hi in (("slot_minutes", slot_minutes, 0, 5, 1440), ("buffer_minutes", buffer_minutes, -1, 0, 240),
+                                      ("capacity", capacity, 0, 1, 500)):
+        if int(value) == unset:
+            continue
+        if not lo <= int(value) <= hi:
+            raise BookbotError(f"{key} must be {lo}-{hi}.")
+        changes[key] = int(value)
+    if not changes:
+        raise BookbotError("Nothing to change.")
+    ctx.store.update("resources", "id", r["id"], changes)
+    ctx.audit(p, "slots.set", r["id"], str(changes))
+    return {"resource": r["name"], **changes}
+
+
+def _outside(ctx: Ctx, r: dict) -> list[str]:
+    tz, now, out = ctx.tz, ctx.now(), []
+    for b in ctx.store.all("bookings"):
+        if b["resource_id"] == r["id"] and b["status"] in ACTIVE_STATUSES:
+            s, e = parse_dt(b["start"], tz), parse_dt(b["end"], tz)
+            if s > now and not any(ws <= s and e <= we for ws, we in windows_for(ctx, r, s.date())):
+                out.append(b["id"])
+    return out

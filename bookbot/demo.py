@@ -1,10 +1,11 @@
-"""Demo business: a stylist (person), a meeting room, and 3 washing machines."""
+"""Demo business: two stylists (people), a meeting room, and 3 washing machines."""
 
 from .store import MemoryStore
 
 DEMO_USERS = [
     {"id": "U-ADMIN", "channel": "console", "channel_user_id": "admin", "name": "Owner", "phone": "60120000001", "role": "admin"},
     {"id": "U-AMY", "channel": "console", "channel_user_id": "amy", "name": "Amy", "phone": "60120000002", "role": "staff"},
+    {"id": "U-BEN", "channel": "console", "channel_user_id": "ben", "name": "Ben", "phone": "60120000005", "role": "staff"},
     {"id": "U-CUST", "channel": "console", "channel_user_id": "cust", "name": "Ali", "phone": "60120000003", "role": "customer"},
     {"id": "U-CUST2", "channel": "console", "channel_user_id": "cust2", "name": "Mei", "phone": "60120000004", "role": "customer"},
 ]
@@ -18,7 +19,9 @@ DEMO_DATA = {
     ],
     "resources": [
         {"id": "R-AMY", "name": "Haircut with Amy", "kind": "person", "owner_user_id": "U-AMY", "capacity": 1,
-         "slot_minutes": 60, "buffer_minutes": 0, "price": 50, "deposit": 20, "form_id": "F-HAIR", "active": "TRUE"},
+         "slot_minutes": 60, "buffer_minutes": 0, "price": 50, "deposit": 20, "form_id": "F-HAIR", "active": "TRUE", "group": "Haircut"},
+        {"id": "R-BEN", "name": "Haircut with Ben", "kind": "person", "owner_user_id": "U-BEN", "capacity": 1,
+         "slot_minutes": 60, "buffer_minutes": 0, "price": 50, "deposit": 20, "form_id": "F-HAIR", "active": "TRUE", "group": "Haircut"},
         {"id": "R-ROOM", "name": "Meeting Room", "kind": "room", "owner_user_id": "", "capacity": 1,
          "slot_minutes": 60, "buffer_minutes": 0, "price": 30, "deposit": 0, "form_id": "", "active": "TRUE"},
         {"id": "R-WASH", "name": "Washing Machine", "kind": "machine", "owner_user_id": "", "capacity": 3,
@@ -26,9 +29,13 @@ DEMO_DATA = {
     ],
     "hours": (
         [{"resource_id": "R-AMY", "weekday": d, "start": "10:00", "end": "19:00"} for d in range(6)]
+        + [{"resource_id": "R-BEN", "weekday": d, "start": "10:00", "end": "19:00"} for d in range(6)]
         + [{"resource_id": "R-ROOM", "weekday": d, "start": "09:00", "end": "22:00"} for d in range(7)]
         + [{"resource_id": "R-WASH", "weekday": d, "start": "08:00", "end": "22:00"} for d in range(7)]
     ),
+    "packages": [
+        {"id": "P-CUT5", "name": "5 haircuts", "resource_ids": "R-AMY,R-BEN", "sessions": 5, "price": "220.00", "valid_days": 180, "active": "TRUE"},
+    ],
     "forms": [
         {"form_id": "F-HAIR", "field": "hair_length", "label": "Hair length", "type": "choice", "required": "TRUE", "options": "short,medium,long"},
         {"form_id": "F-HAIR", "field": "notes", "label": "Anything we should know?", "type": "text", "required": "FALSE", "options": ""},

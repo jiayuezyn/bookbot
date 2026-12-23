@@ -26,9 +26,9 @@ def get_resource(ctx: Ctx, resource_id: str) -> dict:
 
 
 def list_resources(ctx: Ctx, p: Principal) -> list[dict]:
-    keep = ("id", "name", "kind", "slot_minutes", "price", "deposit", "form_id", "capacity")
+    keep = ("id", "name", "kind", "slot_minutes", "price", "deposit", "form_id", "capacity", "group")
     return [
-        {k: r[k] for k in keep}
+        {k: r.get(k, "") for k in keep}
         for r in ctx.store.all("resources")
         if r["active"].upper() != "FALSE"
     ]

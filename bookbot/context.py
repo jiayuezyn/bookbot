@@ -17,6 +17,9 @@ DEFAULT_SETTINGS = {
     "cancel_cutoff_hours": "24",
     "reminder_hours": "24,2",
     "pay_reminder_minutes": "15",
+    "busy_percent": "85",
+    "quiet_percent": "30",
+    "digest_hour": "8",  # morning summary to admins; "off" to stop it
     "payment_instructions": "Please transfer to <bank / DuitNow> and reply 'paid' with the reference.",
 }
 
@@ -43,6 +46,10 @@ class Ctx:
         s = dict(DEFAULT_SETTINGS)
         s.update({r["key"]: r["value"] for r in self.store.all("settings") if r["key"] and r["value"]})
         return s
+
+    def save_setting(self, key: str, value: str) -> None:
+        if not self.store.update("settings", "key", key, {"value": value}):
+            self.store.insert("settings", {"key": key, "value": value})
 
     @property
     def tz(self) -> ZoneInfo:
